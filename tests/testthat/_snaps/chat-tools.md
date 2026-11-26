@@ -53,6 +53,14 @@
       Error:
       ! `callback` must have the argument `result`; it currently has `data`.
 
+# tool request callbacks can't change the request id or name
+
+    Code
+      chat$chat("Go", echo = "none")
+    Condition
+      Error in `maybe_on_tool_request()`:
+      ! A tool request callback can't change the id or name of a request.
+
 # invoke_tools() echoes tool requests and results
 
     Code

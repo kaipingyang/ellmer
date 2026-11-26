@@ -845,7 +845,13 @@ should use \code{register_tool()}.
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{callback}}{A function to be called when a tool request event occurs,
-which must have \code{request} as its only argument.}
+which must have \code{request} as its only argument. Call \code{\link[=tool_reject]{tool_reject()}}
+to stop the tool from running. To change the arguments the tool is
+called with, return an updated request, e.g.
+\code{S7::set_props(request, arguments = args)}; its \code{id} and \code{name} must
+not change. Any other return value is ignored. Callbacks run in
+reverse order of registration, each one seeing the request as the
+previous one left it.}
     }
     \if{html}{\out{</div>}}
   }
@@ -868,7 +874,10 @@ which must have \code{request} as its only argument.}
     \if{html}{\out{<div class="arguments">}}
     \describe{
       \item{\code{callback}}{A function to be called when a tool result event occurs,
-which must have \code{result} as its only argument.}
+which must have \code{result} as its only argument. To change what is sent
+back to the model, return a replacement \link{ContentToolResult}; it is
+used in place of the original result, which it continues to answer.
+Any other return value is ignored.}
     }
     \if{html}{\out{</div>}}
   }

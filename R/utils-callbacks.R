@@ -75,6 +75,46 @@ CallbackManager <- R6Class(
       invisible(NULL)
     }),
 
+    #' @description
+    #' Like `$invoke()`, but threads `x` through the callbacks: when a callback
+    #' returns a value for which `keep()` is `TRUE`, that value is passed to the
+    #' next callback in place of `x`. Any other return value is ignored.
+    #'
+    #' @param x The object passed to the first callback.
+    #' @param keep A predicate deciding whether a return value replaces `x`.
+    #' @returns `x`, as left by the last callback that replaced it.
+    invoke_reduce = function(x, keep) {
+      for (id in rev(as.integer(names(private$callbacks)))) {
+        res <- private$callbacks[[as.character(id)]](x)
+        if (promises::is.promise(res)) {
+          cli::cli_abort(c(
+            "Can't use async callbacks with `$chat()` or `$stream()`.",
+            i = "Async callbacks are supported, but you must use `$chat_async()` or `$stream_async()`."
+          ))
+        }
+        if (keep(res)) {
+          x <- res
+        }
+      }
+      x
+    },
+
+    #' @description
+    #' The asynchronous form of `$invoke_reduce()`.
+    #'
+    #' @param x The object passed to the first callback.
+    #' @param keep A predicate deciding whether a return value replaces `x`.
+    #' @returns A promise of `x`, as left by the last callback that replaced it.
+    invoke_reduce_async = async_method(function(self, private, x, keep) {
+      for (id in rev(as.integer(names(private$callbacks)))) {
+        res <- coro::await(private$callbacks[[as.character(id)]](x))
+        if (keep(res)) {
+          x <- res
+        }
+      }
+      x
+    }),
+
     #' @description Get the number of registered callbacks.
     #' @return Integer count of callbacks.
     count = function() {

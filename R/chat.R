@@ -697,7 +697,13 @@ Chat <- R6::R6Class(
     #' @description Register a callback for a tool request event.
     #'
     #' @param callback A function to be called when a tool request event occurs,
-    #'   which must have `request` as its only argument.
+    #'   which must have `request` as its only argument. Call [tool_reject()]
+    #'   to stop the tool from running. To change the arguments the tool is
+    #'   called with, return an updated request, e.g.
+    #'   `S7::set_props(request, arguments = args)`; its `id` and `name` must
+    #'   not change. Any other return value is ignored. Callbacks run in
+    #'   reverse order of registration, each one seeing the request as the
+    #'   previous one left it.
     #'
     #' @return A function that can be called to remove the callback.
     on_tool_request = function(callback) {
@@ -707,7 +713,10 @@ Chat <- R6::R6Class(
     #' @description Register a callback for a tool result event.
     #'
     #' @param callback A function to be called when a tool result event occurs,
-    #'   which must have `result` as its only argument.
+    #'   which must have `result` as its only argument. To change what is sent
+    #'   back to the model, return a replacement [ContentToolResult]; it is
+    #'   used in place of the original result, which it continues to answer.
+    #'   Any other return value is ignored.
     #'
     #' @return A function that can be called to remove the callback.
     on_tool_result = function(callback) {
@@ -840,8 +849,18 @@ Chat <- R6::R6Class(
               tool_calls <- invoke_tools(
                 assistant_turn,
                 echo = echo,
-                on_tool_request = private$callback_on_tool_request$invoke,
-                on_tool_result = private$callback_on_tool_result$invoke,
+                on_tool_request = \(request) {
+                  private$callback_on_tool_request$invoke_reduce(
+                    request,
+                    is_tool_request
+                  )
+                },
+                on_tool_result = \(result) {
+                  private$callback_on_tool_result$invoke_reduce(
+                    result,
+                    is_tool_result
+                  )
+                },
                 yield_request = yield_as_content,
                 otel_span = agent_span,
                 tool_context = \(request) new_tool_context(request, turns)
@@ -955,8 +974,18 @@ Chat <- R6::R6Class(
               tool_calls <- invoke_tools_async(
                 assistant_turn,
                 echo = echo,
-                on_tool_request = private$callback_on_tool_request$invoke_async,
-                on_tool_result = private$callback_on_tool_result$invoke_async,
+                on_tool_request = \(request) {
+                  private$callback_on_tool_request$invoke_reduce_async(
+                    request,
+                    is_tool_request
+                  )
+                },
+                on_tool_result = \(result) {
+                  private$callback_on_tool_result$invoke_reduce_async(
+                    result,
+                    is_tool_result
+                  )
+                },
                 yield_request = yield_as_content,
                 otel_span = agent_span,
                 tool_context = \(request) new_tool_context(request, turns)

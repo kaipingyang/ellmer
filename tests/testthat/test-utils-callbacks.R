@@ -92,3 +92,29 @@ test_that("$clear() clears all callbacks", {
   expect_null(callbacks$invoke())
   expect_equal(res, c()) # nothing happened
 })
+
+test_that("CallbackManager$invoke_reduce() threads kept values through callbacks", {
+  callbacks <- CallbackManager$new(args = "x")
+  expect_equal(callbacks$invoke_reduce(1, is.numeric), 1)
+
+  seen <- NULL
+  callbacks$add(function(x) seen <<- x)
+  callbacks$add(function(x) "ignored")
+  callbacks$add(function(x) x + 1)
+
+  # Runs last-in first-evaluated; only numeric returns replace `x`
+  expect_equal(callbacks$invoke_reduce(1, is.numeric), 2)
+  expect_equal(seen, 2)
+
+  callbacks$add(function(x) promises::promise_resolve(x))
+  expect_snapshot(callbacks$invoke_reduce(1, is.numeric), error = TRUE)
+})
+
+test_that("CallbackManager$invoke_reduce_async() threads kept values through callbacks", {
+  callbacks <- CallbackManager$new(args = "x")
+  callbacks$add(function(x) "ignored")
+  callbacks$add(function(x) promises::promise_resolve(x * 10))
+  callbacks$add(function(x) x + 1)
+
+  expect_equal(sync(callbacks$invoke_reduce_async(1, is.numeric)), 20)
+})

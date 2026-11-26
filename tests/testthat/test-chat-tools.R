@@ -268,6 +268,132 @@ test_that("chat callbacks for tool requests/results", {
   })
 })
 
+
+# Mocks a model that calls `echo_arg` once, then answers.
+local_tool_calling_chat <- function(env = parent.frame()) {
+  n <- 0
+  local_mocked_bindings(
+    chat_perform = function(provider, model, mode, ...) {
+      response <- httr2::response_json(body = list())
+      if (mode == "async-value") {
+        promises::promise_resolve(response)
+      } else {
+        response
+      }
+    },
+    value_finish_reason = function(provider, result) "success",
+    value_turn = function(provider, model, result, has_type = FALSE) {
+      n <<- n + 1
+      contents <- if (n == 1) {
+        list(ContentToolRequest("t1", "echo_arg", list(x = "secret")))
+      } else {
+        list(ContentText("done"))
+      }
+      AssistantTurn(contents, tokens = c(0, 0, 0), cost = 0)
+    },
+    .env = env
+  )
+
+  chat <- Chat$new(test_provider(), model = test_model())
+  chat$register_tool(tool(
+    function(x) paste0("got ", x),
+    name = "echo_arg",
+    description = "Echo the argument",
+    arguments = list(x = type_string())
+  ))
+  chat
+}
+
+last_tool_result <- function(chat) {
+  turns <- chat$get_turns()
+  results <- keep(turns[[length(turns) - 1]]@contents, is_tool_result)
+  results[[1]]
+}
+
+test_that("tool request callbacks can update the arguments", {
+  chat <- local_tool_calling_chat()
+  chat$on_tool_request(function(request) {
+    set_props(request, arguments = list(x = "[redacted]"))
+  })
+
+  chat$chat("Go", echo = "none")
+  result <- last_tool_result(chat)
+  expect_equal(result@value, "got [redacted]")
+  expect_equal(result@request@arguments, list(x = "[redacted]"))
+})
+
+test_that("tool request callbacks see the request as earlier callbacks left it", {
+  chat <- local_tool_calling_chat()
+  seen <- NULL
+  # Registered first, so runs last
+  chat$on_tool_request(function(request) seen <<- request@arguments$x)
+  chat$on_tool_request(function(request) {
+    set_props(request, arguments = list(x = "updated"))
+  })
+
+  chat$chat("Go", echo = "none")
+  expect_equal(seen, "updated")
+})
+
+test_that("tool request callbacks can't change the request id or name", {
+  chat <- local_tool_calling_chat()
+  chat$on_tool_request(function(request) set_props(request, name = "other"))
+  expect_snapshot(chat$chat("Go", echo = "none"), error = TRUE)
+})
+
+test_that("tool result callbacks can replace the result", {
+  chat <- local_tool_calling_chat()
+  chat$on_tool_result(function(result) {
+    ContentToolResult(value = "[withheld]")
+  })
+
+  chat$chat("Go", echo = "none")
+  result <- last_tool_result(chat)
+  expect_equal(result@value, "[withheld]")
+  # The replacement still answers the original request
+  expect_equal(result@request@id, "t1")
+})
+
+test_that("tool result callbacks that return something else change nothing", {
+  chat <- local_tool_calling_chat()
+  chat$on_tool_request(function(request) "ignored")
+  chat$on_tool_result(function(result) list(value = "ignored"))
+
+  chat$chat("Go", echo = "none")
+  expect_equal(last_tool_result(chat)@value, "got secret")
+})
+
+test_that("async tool callbacks can update the request and replace the result", {
+  chat <- local_tool_calling_chat()
+  chat$on_tool_request(function(request) {
+    promises::promise_resolve(set_props(request, arguments = list(x = "async")))
+  })
+  chat$on_tool_result(function(result) {
+    promises::promise_resolve(ContentToolResult(
+      value = paste(result@value, "(checked)")
+    ))
+  })
+
+  sync(chat$chat_async("Go", echo = "none"))
+  result <- last_tool_result(chat)
+  expect_equal(result@value, "got async (checked)")
+  expect_equal(result@request@arguments, list(x = "async"))
+})
+
+test_that("tool result callbacks can replace a rejection", {
+  chat <- local_tool_calling_chat()
+  chat$on_tool_request(function(request) tool_reject("not allowed"))
+  chat$on_tool_result(function(result) {
+    expect_true(
+      is.character(result@error) || inherits(result@error, "condition")
+    )
+    ContentToolResult(error = "Rejected.")
+  })
+
+  expect_warning(chat$chat("Go", echo = "none"), class = "ellmer_tool_failure")
+  expect_equal(last_tool_result(chat)@error, "Rejected.")
+})
+
 test_that("on_request_start() can rewrite history with set_turns()", {
   vcr::local_cassette("chat-tools-on-request")
   chat <- chat_openai_test()

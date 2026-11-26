@@ -47,10 +47,10 @@ on_load({
         yield(request)
       }
 
-      rejected <- maybe_on_tool_request(request, on_tool_request)
-      if (!is.null(rejected)) {
+      request <- maybe_on_tool_request(request, on_tool_request)
+      if (is_tool_result(request)) {
+        rejected <- maybe_on_tool_result(request, on_tool_result)
         maybe_echo_tool(rejected, echo = echo)
-        on_tool_result(rejected)
         yield(rejected)
         next
       }
@@ -71,8 +71,8 @@ on_load({
         )
       }
 
+      result <- maybe_on_tool_result(result, on_tool_result)
       maybe_echo_tool(result, echo = echo)
-      on_tool_result(result)
       yield(result)
     }
   })
@@ -96,12 +96,13 @@ on_load({
     invoke_tool_async_wrapper <- coro::async(function(request) {
       maybe_echo_tool(request, echo = echo)
 
-      rejected <- coro::await(
+      request <- coro::await(
         maybe_on_tool_request_async(request, on_tool_request)
       )
-      if (!is.null(rejected)) {
+      if (is_tool_result(request)) {
+        updated <- coro::await(on_tool_result(request))
+        rejected <- check_tool_result_update(request, updated)
         maybe_echo_tool(rejected, echo = echo)
-        on_tool_result(rejected)
         return(rejected)
       }
 
@@ -111,8 +112,9 @@ on_load({
         tool_context = tool_context
       ))
 
+      updated <- coro::await(on_tool_result(result))
+      result <- check_tool_result_update(result, updated)
       maybe_echo_tool(result, echo = echo)
-      on_tool_result(result)
       result
     })
 
@@ -291,15 +293,14 @@ tool_request_args <- function(request) {
   args[!map_lgl(args, is.null)]
 }
 
+# Returns the request to run (as the callbacks left it), or a
+# `ContentToolResult` if a callback rejected it.
 maybe_on_tool_request <- function(
   request,
   on_tool_request = function(request) invisible()
 ) {
   tryCatch(
-    {
-      on_tool_request(request)
-      NULL
-    },
+    check_tool_request_update(request, on_tool_request(request)),
     ellmer_tool_reject = function(e) {
       ContentToolResult(error = e$message, request = request)
     }
@@ -311,8 +312,8 @@ on_load(
     function(request, on_tool_request = function(request) invisible()) {
       tryCatch(
         {
-          coro::await(on_tool_request(request))
-          NULL
+          updated <- coro::await(on_tool_request(request))
+          check_tool_request_update(request, updated)
         },
         ellmer_tool_reject = function(e) {
           ContentToolResult(error = e$message, request = request)
@@ -321,6 +322,40 @@ on_load(
     }
   )
 )
+
+maybe_on_tool_result <- function(
+  result,
+  on_tool_result = function(result) invisible()
+) {
+  check_tool_result_update(result, on_tool_result(result))
+}
+
+# A callback may return an updated request, e.g. with different arguments, but
+# it must stay the same call: the id pairs it with its result and the name
+# chose the tool.
+check_tool_request_update <- function(request, updated, call = caller_env()) {
+  if (!is_tool_request(updated)) {
+    return(request)
+  }
+  if (
+    !identical(updated@id, request@id) || !identical(updated@name, request@name)
+  ) {
+    cli::cli_abort(
+      "A tool request callback can't change the {.field id} or {.field name} of a request.",
+      call = call
+    )
+  }
+  updated
+}
+
+# A callback may return a replacement result. It always answers the request
+# the tool was called with.
+check_tool_result_update <- function(result, updated) {
+  if (!is_tool_result(updated)) {
+    return(result)
+  }
+  set_props(updated, request = result@request)
+}
 
 tool_results_as_turn <- function(results) {
   if (length(results) == 0) {

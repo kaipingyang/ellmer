@@ -1,5 +1,6 @@
 # ellmer (development version)
 
+* `Chat$on_tool_request()` callbacks can now update a tool request, e.g. to change the arguments the tool is called with, by returning the updated `ContentToolRequest`. `Chat$on_tool_result()` callbacks can replace a tool result by returning a `ContentToolResult`, which is then echoed and sent to the model in place of the original. Callbacks that return anything else work as before (@kaipingyang, #ISSUE).
 * New `Chat$get_max_context_length()` returns the maximum context length of the current model, in tokens, so you can compare it with `$get_tokens()`. Where the provider reports it, `models_*()` functions also include it in a new `max_context_length` column, which replaces the `context_length` column of `models_openrouter()` (@nbenn, #1083).
 * `chat_openrouter()` no longer errors when `chat_structured()` is used with a `required = FALSE` type and an OpenAI model (@thisisnic, #1222).
 * `chat_openrouter()` no longer errors with free models (@thisisnic, #1236).
