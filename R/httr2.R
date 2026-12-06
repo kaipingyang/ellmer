@@ -87,7 +87,14 @@ on_load(
   ) {
     setup_active_promise_otel_span(otel_span)
 
-    resp <- req_perform_connection(req, blocking = FALSE)
+    # Open the connection without blocking the event loop while the provider
+    # has not yet sent response headers (r-lib/httr2#921). Older httr2 falls
+    # back to the blocking open.
+    if (has_connection_promise()) {
+      resp <- await(httr2::req_perform_connection_promise(req))
+    } else {
+      resp <- req_perform_connection(req, blocking = FALSE)
+    }
     on.exit(close(resp))
 
     repeat {
@@ -186,4 +193,8 @@ ellmer_user_agent <- function() {
 }
 transform_user_agent <- function(x) {
   gsub(ellmer_user_agent(), "<ellmer_user_agent>", x, fixed = TRUE)
+}
+
+has_connection_promise <- function() {
+  exists("req_perform_connection_promise", envir = asNamespace("httr2"), inherits = FALSE)
 }
